@@ -1063,7 +1063,11 @@
     document.getElementById('btn-confirm-yes').addEventListener('click', () => { if (confirmActionCallback) confirmActionCallback(); closeConfirm(); });
 
     async function apiRequest(url, method, body = null) {
-        const options = { method: method, headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` } };
+        const options = {
+            method: method,
+            cache: 'no-store',
+            headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+        };
         if (body) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
         const res = await fetch(url, options);
         if (!res.ok) {
@@ -1915,14 +1919,8 @@ function bukaModalGrafik(no_ppdb) {
     function isTf(bukti) {
         if (!bukti) return false;
         const str = String(bukti).trim().toLowerCase();
-        
-        // Jaring Pengaman 1: URL Bucket Supabase (Sistem Baru)
-        if (str.startsWith('http')) return true;
-        
-        // Jaring Pengaman 2: Teks Base64 (Sistem Lama / Sisa user yang belum refresh)
-        if (str.startsWith('data:image')) return true;
-        
-        return false;
+        if (!str || str === '-' || str === 'null' || str === 'undefined' || str === 'false') return false;
+        return str.startsWith('http') || str.startsWith('data:image') || str.includes('/');
     }
 
     function getValidTransactions(sMaster, sUang, kat) {
@@ -1993,79 +1991,71 @@ function bukaModalGrafik(no_ppdb) {
     }
 
     function getKeuanganInfo(sUang) {
-    let res = { isLunas: false, hasTransfer: false, tagihan: 0, bukti: null, tahapan: [], isTransfer: false, kasir: '' };
-    if(!sUang) return res;
-    const no = sUang.no_ppdb;
-    
-    const sumAngsuran = (kat) => (angsuranData||[]).filter(x => x.no_ppdb === no && x.kategori === kat).reduce((a,b) => a + parseInt(b.nominal), 0);
+        let res = { isLunas: false, hasTransfer: false, tagihan: 0, bukti: null, tahapan: [], isTransfer: false, kasir: '' };
+        if(!sUang) return res;
+        const no = sUang.no_ppdb;
+        const sumAngsuran = (kat) => (angsuranData||[]).filter(x => x.no_ppdb === no && x.kategori === kat).reduce((a,b) => a + parseInt(b.nominal), 0);
 
-    if (activeKatBendahara === 'pendaftaran') {
-        res.isLunas = isTrue(sUang.konf_pendaftaran);
-        res.tagihan = res.isLunas ? 0 : 300000;
-        res.bukti = sUang.bukti_tf_pendaftaran;
-        res.isTransfer = res.isLunas && isTf(res.bukti);
-        res.hasTransfer = !res.isLunas && isTf(res.bukti);
-        res.kasir = sUang.kasir_pendaftaran || (res.isTransfer ? 'Bendahara' : 'Atika Estiary');
-    }
-    else if (activeKatBendahara === 'daftarulang') {
-        const totalDU = parseInt(sUang.daftar_ulang) || 0;
-        const terbayarDU = sumAngsuran('daftar_ulang'); 
-        res.isLunas = isTrue(sUang.konf_daftar_ulang);
-        res.tagihan = res.isLunas ? 0 : Math.max(0, totalDU - terbayarDU);
-        if(!res.isLunas && res.tagihan === 0 && totalDU > 0) res.isLunas = true;
-        
-        // PERBAIKAN: Menyuntikkan status bukti transfer untuk Daftar Ulang agar tabel terbaca
-        res.bukti = sUang.bukti_tf_daftar_ulang;
-        res.isTransfer = res.isLunas && isTf(res.bukti);
-        res.hasTransfer = !res.isLunas && isTf(res.bukti);
-        
-        res.kasir = sUang.kasir_daftar_ulang || (res.isTransfer ? 'Bendahara' : 'Atika Estiary');
-    }
-    else if (activeKatBendahara === 'bopd') {
-        const totalBopd = parseInt(sUang.bopd) || 0;
-        const eb = parseInt(sUang.early_bird)||0; const aum = parseInt(sUang.kader_aum)||0; const bea = parseInt(sUang.beasiswa_lainnya)||0;
-        const tagihanBersih = Math.max(0, totalBopd - (eb+aum+bea));
-        const isAngsuranLama = String(sUang.jenis_pembayaran_bopd).toLowerCase() === 'angsuran';
-
-        if (isAngsuranLama) {
-            const b1 = sUang.bopd1 != null ? sUang.bopd1 : Math.max(0, (totalBopd * 0.5) - (eb+aum+bea));
-            const b2 = sUang.bopd2 != null ? sUang.bopd2 : (totalBopd * 0.25);
-            const b3 = sUang.bopd3 != null ? sUang.bopd3 : (totalBopd * 0.25);
-            
-            let l1 = isTrue(sUang.konf_bopd1); let l2 = isTrue(sUang.konf_bopd2); let l3 = isTrue(sUang.konf_bopd3);
-            
-            const tb1 = sumAngsuran('bopd1'); const tb2 = sumAngsuran('bopd2'); const tb3 = sumAngsuran('bopd3');
-            
-            const sisaB1 = l1 ? 0 : Math.max(0, b1 - tb1);
-            const sisaB2 = l2 ? 0 : Math.max(0, b2 - tb2);
-            const sisaB3 = l3 ? 0 : Math.max(0, b3 - tb3);
-
-            // PERBAIKAN: Menyuntikkan properti 'bukti' pada masing-masing tahapan agar modal popup tidak kosong
-            res.tahapan = [
-                { tahap: 1, tagihan: sisaB1, lunas: l1 || (sisaB1 === 0 && b1 > 0), dbKey: 'bopd1', bukti: sUang.bukti_tf_bopd1 },
-                { tahap: 2, tagihan: sisaB2, lunas: l2 || (sisaB2 === 0 && b2 > 0), dbKey: 'bopd2', bukti: sUang.bukti_tf_bopd2 },
-                { tahap: 3, tagihan: sisaB3, lunas: l3 || (sisaB3 === 0 && b3 > 0), dbKey: 'bopd3', bukti: sUang.bukti_tf_bopd3 }
-            ];
-            res.tagihan = sisaB1 + sisaB2 + sisaB3;
-            res.isLunas = (l1 || (sisaB1===0 && b1>0)) && (l2 || (sisaB2===0 && b2>0)) && (l3 || (sisaB3===0 && b3>0));
-            
-            // PERBAIKAN: Trigger Cek Transfer tabel utama untuk BOPD
-            res.hasTransfer = (!l1 && isTf(sUang.bukti_tf_bopd1)) || (!l2 && isTf(sUang.bukti_tf_bopd2)) || (!l3 && isTf(sUang.bukti_tf_bopd3));
-            
-        } else {
-            const tbLunas = sumAngsuran('bopd_lunas');
-            res.isLunas = isTrue(sUang.konfirmasi_bopd); 
-            res.tagihan = res.isLunas ? 0 : Math.max(0, tagihanBersih - tbLunas);
-            if(res.tagihan === 0 && tagihanBersih > 0) res.isLunas = true;
-            
-            // PERBAIKAN: Status bukti untuk Pelunasan BOPD penuh
-            res.bukti = sUang.bukti_transfer;
+        if (activeKatBendahara === 'pendaftaran') {
+            res.isLunas = isTrue(sUang.konf_pendaftaran);
+            res.tagihan = res.isLunas ? 0 : 300000;
+            res.bukti = sUang.bukti_tf_pendaftaran;
             res.isTransfer = res.isLunas && isTf(res.bukti);
             res.hasTransfer = !res.isLunas && isTf(res.bukti);
+            res.kasir = sUang.kasir_pendaftaran || (res.isTransfer ? 'Bendahara' : 'Atika Estiary');
         }
+        else if (activeKatBendahara === 'daftarulang') {
+            const totalDU = parseInt(sUang.daftar_ulang) || 0;
+            const terbayarDU = sumAngsuran('daftar_ulang'); 
+            res.isLunas = isTrue(sUang.konf_daftar_ulang);
+            res.tagihan = res.isLunas ? 0 : Math.max(0, totalDU - terbayarDU);
+            if(!res.isLunas && res.tagihan === 0 && totalDU > 0) res.isLunas = true;
+            res.bukti = sUang.bukti_tf_daftar_ulang;
+            res.isTransfer = res.isLunas && isTf(res.bukti);
+            res.hasTransfer = !res.isLunas && isTf(res.bukti);
+            res.kasir = sUang.kasir_daftar_ulang || (res.isTransfer ? 'Bendahara' : 'Atika Estiary');
+        }
+        else if (activeKatBendahara === 'bopd') {
+            const totalBopd = parseInt(sUang.bopd) || 0;
+            const eb = parseInt(sUang.early_bird)||0; const aum = parseInt(sUang.kader_aum)||0; const bea = parseInt(sUang.beasiswa_lainnya)||0;
+            const tagihanBersih = Math.max(0, totalBopd - (eb+aum+bea));
+            const jenisBopd = String(sUang.jenis_pembayaran_bopd || '').trim().toLowerCase();
+            const hasBuktiTahap = isTf(sUang.bukti_tf_bopd1) || isTf(sUang.bukti_tf_bopd2) || isTf(sUang.bukti_tf_bopd3);
+            const isAngsuranLama = jenisBopd.includes('angsuran') || hasBuktiTahap;
+
+            if (isAngsuranLama) {
+                const b1 = (sUang.bopd1 != null && sUang.bopd1 > 0) ? sUang.bopd1 : Math.max(0, (totalBopd * 0.5) - (eb+aum+bea));
+                const b2 = (sUang.bopd2 != null && sUang.bopd2 > 0) ? sUang.bopd2 : (totalBopd * 0.25);
+                const b3 = (sUang.bopd3 != null && sUang.bopd3 > 0) ? sUang.bopd3 : (totalBopd * 0.25);
+                
+                let l1 = isTrue(sUang.konf_bopd1); let l2 = isTrue(sUang.konf_bopd2); let l3 = isTrue(sUang.konf_bopd3);
+                const tb1 = sumAngsuran('bopd1'); const tb2 = sumAngsuran('bopd2'); const tb3 = sumAngsuran('bopd3');
+                
+                const sisaB1 = l1 ? 0 : Math.max(0, b1 - tb1);
+                const sisaB2 = l2 ? 0 : Math.max(0, b2 - tb2);
+                const sisaB3 = l3 ? 0 : Math.max(0, b3 - tb3);
+
+                res.tahapan = [
+                    { tahap: 1, tagihan: sisaB1, lunas: l1 || (sisaB1 === 0 && b1 > 0), dbKey: 'bopd1', bukti: sUang.bukti_tf_bopd1 },
+                    { tahap: 2, tagihan: sisaB2, lunas: l2 || (sisaB2 === 0 && b2 > 0), dbKey: 'bopd2', bukti: sUang.bukti_tf_bopd2 },
+                    { tahap: 3, tagihan: sisaB3, lunas: l3 || (sisaB3 === 0 && b3 > 0), dbKey: 'bopd3', bukti: sUang.bukti_tf_bopd3 }
+                ];
+                res.tagihan = sisaB1 + sisaB2 + sisaB3;
+                res.isLunas = (l1 || (sisaB1===0 && b1>0)) && (l2 || (sisaB2===0 && b2>0)) && (l3 || (sisaB3===0 && b3>0));
+                res.bukti = sUang.bukti_transfer;
+                res.hasTransfer = (!l1 && isTf(sUang.bukti_tf_bopd1)) || (!l2 && isTf(sUang.bukti_tf_bopd2)) || (!l3 && isTf(sUang.bukti_tf_bopd3)) || (!isTrue(sUang.konfirmasi_bopd) && isTf(sUang.bukti_transfer));
+            } else {
+                const tbLunas = sumAngsuran('bopd_lunas');
+                res.isLunas = isTrue(sUang.konfirmasi_bopd); 
+                res.tagihan = res.isLunas ? 0 : Math.max(0, tagihanBersih - tbLunas);
+                if(res.tagihan === 0 && tagihanBersih > 0) res.isLunas = true;
+                res.bukti = sUang.bukti_transfer;
+                res.isTransfer = res.isLunas && isTf(res.bukti);
+                res.hasTransfer = !res.isLunas && isTf(res.bukti);
+            }
+        }
+        return res;
     }
-    return res;
-}
 
     function renderTableBendahara() {
         const thead = document.getElementById('thead-bendahara');
@@ -2159,12 +2149,19 @@ function bukaModalGrafik(no_ppdb) {
         keuanganData.forEach(su => {
             if(isTf(su.bukti_tf_pendaftaran) && !isTrue(su.konf_pendaftaran)) waitDaftar++;
             if(isTf(su.bukti_tf_daftar_ulang) && !isTrue(su.konf_daftar_ulang)) waitDU++;
-            if(isTf(su.bukti_transfer) && !isTrue(su.konfirmasi_bopd) && String(su.jenis_pembayaran_bopd).toLowerCase() !== 'angsuran') waitBOPD++;
-            if(String(su.jenis_pembayaran_bopd).toLowerCase() === 'angsuran') {
-                if(isTf(su.bukti_tf_bopd1) && !isTrue(su.konf_bopd1)) waitBOPD++;
-                else if(isTf(su.bukti_tf_bopd2) && !isTrue(su.konf_bopd2)) waitBOPD++;
-                else if(isTf(su.bukti_tf_bopd3) && !isTrue(su.konf_bopd3)) waitBOPD++;
-            }
+
+            const waitBopdTahap = (isTf(su.bukti_tf_bopd1) && !isTrue(su.konf_bopd1)) ||
+                                  (isTf(su.bukti_tf_bopd2) && !isTrue(su.konf_bopd2)) ||
+                                  (isTf(su.bukti_tf_bopd3) && !isTrue(su.konf_bopd3));
+            const waitBopdLunas = isTf(su.bukti_transfer) && !isTrue(su.konfirmasi_bopd);
+            if(waitBopdTahap || waitBopdLunas) waitBOPD++;
+        });
+        const bDaftar = document.getElementById('badge-kat-pendaftaran'); const bDU = document.getElementById('badge-kat-daftarulang'); const bBOPD = document.getElementById('badge-kat-bopd'); const bSubTf = document.getElementById('badge-sub-transfer');
+        if(bDaftar) { bDaftar.innerText = waitDaftar; waitDaftar > 0 ? bDaftar.classList.remove('hidden') : bDaftar.classList.add('hidden'); }
+        if(bDU) { bDU.innerText = waitDU; waitDU > 0 ? bDU.classList.remove('hidden') : bDU.classList.add('hidden'); }
+        if(bBOPD) { bBOPD.innerText = waitBOPD; waitBOPD > 0 ? bBOPD.classList.remove('hidden') : bBOPD.classList.add('hidden'); }
+        if(bSubTf) { let curWait = activeKatBendahara === 'pendaftaran' ? waitDaftar : activeKatBendahara === 'daftarulang' ? waitDU : waitBOPD; bSubTf.innerText = curWait; curWait > 0 ? bSubTf.classList.remove('hidden') : bSubTf.classList.add('hidden'); }
+    }
         });
         const bDaftar = document.getElementById('badge-kat-pendaftaran'); const bDU = document.getElementById('badge-kat-daftarulang'); const bBOPD = document.getElementById('badge-kat-bopd'); const bSubTf = document.getElementById('badge-sub-transfer');
         if(bDaftar) { bDaftar.innerText = waitDaftar; waitDaftar > 0 ? bDaftar.classList.remove('hidden') : bDaftar.classList.add('hidden'); }
@@ -2662,7 +2659,10 @@ function bukaModalGrafik(no_ppdb) {
         document.getElementById('tf-nama').innerText = s.nama_murid;
         
         let amount = info.tagihan; let img = info.bukti; let targetTahap = null;
-        if(activeKatBendahara === 'bopd' && String(sUang.jenis_pembayaran_bopd).toLowerCase() === 'angsuran') { const t = info.tahapan.find(x => !x.lunas && !!x.bukti); if(t) { amount = t.tagihan; img = t.bukti; targetTahap = t.tahap; } }
+        if(activeKatBendahara === 'bopd' && info.tahapan && info.tahapan.length > 0) {
+            const t = info.tahapan.find(x => !x.lunas && isTf(x.bukti));
+            if(t) { amount = t.tagihan; img = t.bukti; targetTahap = t.tahap; }
+        }
 
         document.getElementById('tf-tagihan').innerText = formatRp(amount);
         document.getElementById('tf-bukti').src = img || 'https://placehold.co/400x400/eeeeee/999999?text=Tidak+Ada+Bukti';
